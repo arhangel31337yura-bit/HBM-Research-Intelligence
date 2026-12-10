@@ -7,7 +7,7 @@ import net.minecraft.command.WrongUsageException;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.tileentity.TileEntity;
-import net.minecraft.util.EnumFacing;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
@@ -47,6 +47,7 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
         if (args.length == 0) throw new WrongUsageException(getUsage(sender));
         EntityPlayerMP player = getCommandSenderAsPlayer(sender);
         String input = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+        Institute institute = Institute.get(server);
         switch (args[0]) {
             case "calc":
             case "history":
@@ -69,7 +70,16 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
                 player.sendMessage(new TextComponentTranslation("hbmri.ai.forgot"));
                 return;
             case "confirm":
+                if (institute.director != null) {
+                    if (args.length != 2) throw new WrongUsageException("hbmri.directive.confirm_usage");
+                    executeDirective(server, institute, player, parseInt(args[1], 1));
+                    return;
+                }
+                // Compatibility path for worlds without a registered institute.
             case "undo":
+                if (institute.director != null && !player.getUniqueID().equals(institute.director)) {
+                    throw new CommandException("hbmri.horizon.director");
+                }
                 Map<UUID, Blueprint> plans = "undo".equals(args[0]) ? applied : proposed;
                 UUID id = player.getUniqueID();
                 Blueprint blueprint = plans.get(id);
@@ -86,16 +96,42 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
                 if (!sender.canUseCommand(2, "ri")) throw new CommandException("hbmri.ai.permission");
                 if (input.isEmpty() || input.length() > 500) throw new WrongUsageException(getUsage(sender));
                 BlockPos terminal = target(player, "ai_terminal");
-                boolean hasCore = false;
-                for (EnumFacing facing : EnumFacing.values()) {
-                    if (isBlock(player.world, terminal.offset(facing), "ai_core")) hasCore = true;
+                Institute.Region region = institute.at(player.dimension, terminal);
+                if (institute.director != null) {
+                    if (!player.getUniqueID().equals(institute.director)) throw new CommandException("hbmri.horizon.director");
+                    if (region == null || !region.approved.hasKey("Visited")) throw new CommandException("hbmri.directive.site");
                 }
-                if (!hasCore) throw new CommandException("hbmri.ai.core");
-                ask(server, player, input, terminal, "design".equals(args[0]));
+                if (!TerminalNetwork.connected(player.world, terminal, region)) throw new CommandException("hbmri.ai.core");
+                ask(server, player, input, terminal, region, "design".equals(args[0]));
                 return;
             default:
                 throw new WrongUsageException(getUsage(sender));
         }
+    }
+
+    private void executeDirective(MinecraftServer server, Institute institute, EntityPlayerMP player, int id)
+            throws CommandException {
+        if (!player.getUniqueID().equals(institute.director)) throw new CommandException("hbmri.horizon.director");
+        Directives book = Directives.get(server);
+        NBTTagCompound item = book.document(id);
+        if (!"signed".equals(item.getString("Status")) || !item.hasUniqueId("Signer")
+                || !player.getUniqueID().equals(item.getUniqueId("Signer"))) {
+            throw new CommandException("hbmri.directive.state", id);
+        }
+        Institute.Region region = institute.find(item.getString("Region"));
+        BlockPos terminal = BlockPos.fromLong(item.getLong("Terminal"));
+        Blueprint plan = Blueprint.parse(item.getString("Plan"), terminal, item.getInteger("Dimension"));
+        if (region == null || !region.approved.hasKey("Visited") || player.dimension != region.dimension
+                || !plan.fits(region) || !isBlock(player.world, terminal, "ai_terminal")
+                || !TerminalNetwork.connected(player.world, terminal, region)) {
+            throw new CommandException("hbmri.directive.site");
+        }
+        plan.apply(player, false);
+        long tick = server.getWorld(0).getTotalWorldTime();
+        book.markExecuted(item, tick);
+        institute.record("EXECUTE", player.getUniqueID(), "G-010/" + id, tick);
+        applied.put(player.getUniqueID(), plan);
+        player.sendMessage(new TextComponentTranslation("hbmri.plan.complete"));
     }
 
     private static BlockPos target(EntityPlayerMP player, String kind) throws CommandException {
@@ -129,14 +165,14 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
         return text.toString();
     }
 
-    private void ask(MinecraftServer server, EntityPlayerMP player, String question, BlockPos terminal, boolean design)
+    private void ask(MinecraftServer server, EntityPlayerMP player, String question, BlockPos terminal, Institute.Region region, boolean design)
             throws CommandException {
         UUID id = player.getUniqueID();
         if (!pending.add(id)) throw new CommandException("hbmri.ai.busy");
         Dialogue data = Dialogue.get(server.getWorld(0));
         if (design) proposed.remove(id);
         String history = design ? "" : data.history(id.toString());
-        String observations = scan(player.world, terminal);
+        String observations = region == null ? scan(player.world, terminal) : describe(region);
         int dimension = player.dimension;
         try {
             requests.execute(() -> {
@@ -159,9 +195,22 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
                         if (current == null) return;
                         try {
                             Blueprint plan = Blueprint.parse(savedAnswer, terminal, dimension);
-                            proposed.put(id, plan);
-                            current.sendMessage(new TextComponentString(plan.preview()));
-                            current.sendMessage(new TextComponentTranslation("hbmri.plan.preview"));
+                            if (region != null) {
+                                if (current.dimension != dimension || !plan.fits(region)
+                                        || !isBlock(current.world, terminal, "ai_terminal")
+                                        || !TerminalNetwork.connected(current.world, terminal, region)) {
+                                    throw new CommandException("hbmri.directive.site");
+                                }
+                                int document = Directives.get(server).propose(id, question, region, terminal, savedAnswer,
+                                        server.getWorld(0).getTotalWorldTime());
+                                current.sendMessage(new TextComponentTranslation("hbmri.directive.created", document));
+                            } else {
+                                proposed.put(id, plan);
+                                current.sendMessage(new TextComponentString(plan.preview()));
+                                current.sendMessage(new TextComponentTranslation("hbmri.plan.preview"));
+                            }
+                        } catch (CommandException ex) {
+                            current.sendMessage(new TextComponentTranslation(ex.getMessage(), ex.getErrorObjects()));
                         } catch (RuntimeException ex) {
                             current.sendMessage(new TextComponentTranslation("hbmri.plan.invalid"));
                         }
@@ -176,6 +225,15 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
             throw new CommandException("hbmri.ai.busy");
         }
         player.sendMessage(new TextComponentTranslation("hbmri.ai.processing"));
+    }
+
+    private static String describe(Institute.Region region) {
+        NBTTagCompound snapshot = region.approved;
+        return "Approved historical survey of " + region.name + " in dimension " + region.dimension
+                + " from " + region.min + " to " + region.max + ", tick " + snapshot.getLong("SurveyTick")
+                + "; surveyed blocks " + snapshot.getInteger("Visited") + ", solid "
+                + snapshot.getInteger("Solid") + ", identified installations and passages "
+                + snapshot.getInteger("Equipment") + ". Live conditions are unknown.";
     }
 
     @Override public void close() {

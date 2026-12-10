@@ -56,8 +56,18 @@ final class AccessGate extends Research.Device {
     void toggle(World world, BlockPos pos, EntityPlayer player, EnumHand hand, EnumFacing side) {
         ItemStack card = player.getHeldItem(hand);
         int level = card.getItem() instanceof Research.AccessCard ? ((Research.AccessCard) card.getItem()).level : 0;
-        if (level < clearance || !world.isBlockModifiable(player, pos) || !player.canPlayerEdit(pos, side, card)) {
-            player.sendMessage(new TextComponentTranslation("hbmri.gate.denied", clearance));
+        if (level > 3) level = 0;
+        Institute institute = Institute.get(world.getMinecraftServer());
+        Institute.Region region = institute.at(player.dimension, pos);
+        int required = region == null ? clearance : Math.max(clearance, region.clearance);
+        if (region != null) level = Clearance.boundLevel(institute, player, card);
+        boolean admitted = level >= required && world.isBlockModifiable(player, pos) && player.canPlayerEdit(pos, side, card);
+        if (region != null && admitted) {
+            institute.record("GATE_GRANTED", player.getUniqueID(), region.name + " " + pos.toLong(),
+                    world.getMinecraftServer().getWorld(0).getTotalWorldTime());
+        }
+        if (!admitted) {
+            player.sendMessage(new TextComponentTranslation("hbmri.gate.denied", required));
             return;
         }
         IBlockState state = world.getBlockState(pos);

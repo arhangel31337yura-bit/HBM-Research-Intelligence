@@ -73,6 +73,17 @@ final class Blueprint {
         return text.toString();
     }
 
+    boolean fits(Institute.Region region) {
+        return region.dimension == dimension && region.contains(center)
+                && placements.keySet().stream().allMatch(region::contains);
+    }
+
+    String materials() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        placements.values().forEach(state -> counts.merge(state.getBlock().getRegistryName().toString(), 1, Integer::sum));
+        return counts.toString();
+    }
+
     void apply(EntityPlayerMP player, boolean undo) throws CommandException {
         if (player.dimension != dimension || player.getDistanceSqToCenter(center) > 64
                 || !player.isCreative() || !player.canUseCommand(2, "ri")) {

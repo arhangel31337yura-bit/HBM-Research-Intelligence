@@ -180,7 +180,7 @@ for name in ("airtight_gate", "blast_gate"):
 
 item_textures = root / "textures/items"
 item_textures.mkdir(exist_ok=True)
-for level, accent in enumerate(((110, 142, 106), (209, 157, 67), (164, 64, 53)), 1):
+for level, accent in enumerate(((112, 115, 113), (224, 185, 68), (207, 123, 54), (164, 64, 53), (119, 88, 158)), 1):
     image = Image.new("RGBA", (32, 32))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((3, 7, 28, 24), 2, fill=(187, 181, 149), outline=(37, 39, 35), width=2)
@@ -191,3 +191,13 @@ for level, accent in enumerate(((110, 142, 106), (209, 157, 67), (164, 64, 53)),
     image.save(item_textures / f"access_card_{level}.png")
     write_json(root / f"models/item/access_card_{level}.json", {
         "parent": "item/generated", "textures": {"layer0": f"hbmri:items/access_card_{level}"}})
+
+marker = Image.new("RGBA", (32, 32))
+draw = ImageDraw.Draw(marker)
+draw.rounded_rectangle((7, 4, 24, 28), 3, fill=(96, 93, 73), outline=(43, 42, 34), width=2)
+draw.rectangle((10, 7, 21, 15), fill=(24, 41, 31))
+draw.line((12, 12, 16, 9, 19, 12), fill=(127, 203, 111), width=2)
+draw.rectangle((12, 19, 19, 24), fill=(188, 148, 57))
+marker.save(item_textures / "survey_marker.png")
+write_json(root / "models/item/survey_marker.json", {
+    "parent": "item/generated", "textures": {"layer0": "hbmri:items/survey_marker"}})

@@ -1,6 +1,6 @@
 package ri;
 import net.minecraft.block.Block; import net.minecraft.tileentity.TileEntity; import net.minecraft.util.text.TextComponentTranslation; import net.minecraftforge.fml.common.registry.GameRegistry; import net.minecraft.block.material.Material; import net.minecraft.block.state.IBlockState; import net.minecraft.creativetab.CreativeTabs; import net.minecraft.item.*; import net.minecraft.util.*; import net.minecraft.util.math.BlockPos; import net.minecraft.world.World; import net.minecraft.entity.player.EntityPlayer; import net.minecraft.util.text.TextComponentString; import net.minecraftforge.fml.common.Mod; import net.minecraftforge.fml.common.eventhandler.SubscribeEvent; import net.minecraftforge.event.RegistryEvent; import net.minecraftforge.client.event.ModelRegistryEvent; import net.minecraftforge.client.model.ModelLoader; import net.minecraft.client.renderer.block.model.ModelResourceLocation; import net.minecraftforge.fml.relauncher.Side; import net.minecraftforge.fml.common.event.*; import net.minecraftforge.fml.common.gameevent.TickEvent; import net.minecraftforge.common.MinecraftForge; import java.util.*;
-@Mod(modid="hbmri", name="HBM: Research & Intelligence", version="0.2.0-alpha", dependencies="after:hbm;after:leafia")
+@Mod(modid="hbmri", name="HBM: Research & Intelligence", version="0.2.0-horizon-dev.1", dependencies="after:hbm;after:leafia")
 public class Research {
  static final List<Block> BLOCKS=new ArrayList<>();
  static final CreativeTabs TAB=new CreativeTabs("hbmri") { public ItemStack createIcon(){return new ItemStack(BLOCKS.get(0));} };
@@ -24,12 +24,24 @@ public class Research {
          GameRegistry.registerTileEntity(HbmMachine.class, new ResourceLocation("hbmri", "powered_machine"));
      }}
  private TerminalCommand terminal;
- @Mod.EventHandler public void server(FMLServerStartingEvent e){terminal = new TerminalCommand(); e.registerServerCommand(terminal);}
- @Mod.EventHandler public void stop(FMLServerStoppingEvent e){if (terminal != null) terminal.close();}
+ private InstituteCommand instituteCommand;
+ @Mod.EventHandler public void server(FMLServerStartingEvent event) {
+     terminal = new TerminalCommand();
+     event.registerServerCommand(terminal);
+     instituteCommand = new InstituteCommand(event.getServer());
+     event.registerServerCommand(instituteCommand);
+     MinecraftForge.EVENT_BUS.register(instituteCommand);
+ }
+ @Mod.EventHandler public void stop(FMLServerStoppingEvent event) {
+     if (terminal != null) terminal.close();
+     if (instituteCommand != null) MinecraftForge.EVENT_BUS.unregister(instituteCommand);
+ }
  @Mod.EventBusSubscriber(modid="hbmri") public static class Registry {
  @SubscribeEvent public static void blocks(RegistryEvent.Register<Block> e){for(String n:NAMES){Block b="airtight_gate".equals(n) ? new AccessGate(n, 2) : "blast_gate".equals(n) ? new AccessGate(n, 3) : new Device(n); BLOCKS.add(b); e.getRegistry().register(b);}}
  @SubscribeEvent public static void items(RegistryEvent.Register<Item> e){for(Block b:BLOCKS)e.getRegistry().register(new ItemBlock(b).setRegistryName(b.getRegistryName()));
-     for (int level = 1; level <= 3; level++) e.getRegistry().register(new AccessCard(level));}
+     for (int level = 1; level <= 5; level++) e.getRegistry().register(new AccessCard(level));
+     e.getRegistry().register(new SurveyMarker());
+ }
  }
  @Mod.EventBusSubscriber(modid="hbmri",value=Side.CLIENT) public static class Models {
  @SubscribeEvent public static void console(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock event) {
@@ -45,7 +57,10 @@ public class Research {
  }
  @SubscribeEvent public static void models(ModelRegistryEvent e) {
      for (Block block : BLOCKS) registerModel(Item.getItemFromBlock(block));
-     for (int level = 1; level <= 3; level++) {
+     Item marker = net.minecraftforge.fml.common.registry.ForgeRegistries.ITEMS.getValue(
+             new ResourceLocation("hbmri", "survey_marker"));
+     if (marker != null) registerModel(marker);
+     for (int level = 1; level <= 5; level++) {
          Item card = net.minecraftforge.fml.common.registry.ForgeRegistries.ITEMS.getValue(
                  new ResourceLocation("hbmri", "access_card_" + level));
          if (card != null) registerModel(card);
