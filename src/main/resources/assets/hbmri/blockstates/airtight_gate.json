@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "manual=false,open=false": {
+      "model": "hbmri:airtight_gate"
+    },
+    "manual=false,open=true": {
+      "model": "hbmri:airtight_gate_open"
+    },
+    "manual=true,open=false": {
+      "model": "hbmri:airtight_gate"
+    },
+    "manual=true,open=true": {
+      "model": "hbmri:airtight_gate_open"
+    }
+  }
+}

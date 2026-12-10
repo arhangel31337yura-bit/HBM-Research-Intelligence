@@ -1,0 +1,184 @@
+package ri;
+
+import net.minecraft.command.CommandBase;
+import net.minecraft.command.CommandException;
+import net.minecraft.command.ICommandSender;
+import net.minecraft.command.WrongUsageException;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.RayTraceResult;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraft.world.World;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+public final class TerminalCommand extends CommandBase implements AutoCloseable {
+    private final Map<UUID, Blueprint> proposed = new HashMap<>();
+    private final Map<UUID, Blueprint> applied = new HashMap<>();
+    private final Set<UUID> pending = new HashSet<>();
+    private final ThreadPoolExecutor requests = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(4), task -> {
+                Thread thread = new Thread(task, "hbmri-aria");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    @Override public String getName() { return "ri"; }
+    @Override public String getUsage(ICommandSender sender) { return "hbmri.command.usage"; }
+    @Override public int getRequiredPermissionLevel() { return 0; }
+
+    @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args)
+            throws CommandException {
+        if (args.length == 0) throw new WrongUsageException(getUsage(sender));
+        EntityPlayerMP player = getCommandSenderAsPlayer(sender);
+        String input = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
+        switch (args[0]) {
+            case "calc":
+            case "history":
+                Machine machine = (Machine) player.world.getTileEntity(target(player, "mainframe"));
+                if (machine == null) throw new CommandException("hbmri.command.target", "mainframe");
+                if ("history".equals(args[0])) {
+                    player.sendMessage(new TextComponentString(machine.history()));
+                    return;
+                }
+                try {
+                    if (!machine.start(input)) throw new CommandException("hbmri.calc.busy");
+                } catch (RuntimeException ex) {
+                    throw new CommandException("hbmri.calc.invalid");
+                }
+                player.sendMessage(new TextComponentTranslation("hbmri.calc.started"));
+                return;
+            case "forget":
+                if (pending.contains(player.getUniqueID())) throw new CommandException("hbmri.ai.busy");
+                Dialogue.get(server.getWorld(0)).clear(player.getUniqueID().toString());
+                player.sendMessage(new TextComponentTranslation("hbmri.ai.forgot"));
+                return;
+            case "confirm":
+            case "undo":
+                Map<UUID, Blueprint> plans = "undo".equals(args[0]) ? applied : proposed;
+                UUID id = player.getUniqueID();
+                Blueprint blueprint = plans.get(id);
+                if (blueprint == null) throw new CommandException("hbmri.plan.missing");
+                blueprint.apply(player, plans == applied);
+                plans.remove(id);
+                if (plans == proposed) applied.put(id, blueprint);
+                player.sendMessage(new TextComponentTranslation("hbmri.plan.complete"));
+                return;
+            case "design":
+                if (!player.isCreative()) throw new CommandException("hbmri.plan.permission");
+                // Uses the same terminal and permission checks as a conversation.
+            case "ask":
+                if (!sender.canUseCommand(2, "ri")) throw new CommandException("hbmri.ai.permission");
+                if (input.isEmpty() || input.length() > 500) throw new WrongUsageException(getUsage(sender));
+                BlockPos terminal = target(player, "ai_terminal");
+                boolean hasCore = false;
+                for (EnumFacing facing : EnumFacing.values()) {
+                    if (isBlock(player.world, terminal.offset(facing), "ai_core")) hasCore = true;
+                }
+                if (!hasCore) throw new CommandException("hbmri.ai.core");
+                ask(server, player, input, terminal, "design".equals(args[0]));
+                return;
+            default:
+                throw new WrongUsageException(getUsage(sender));
+        }
+    }
+
+    private static BlockPos target(EntityPlayerMP player, String kind) throws CommandException {
+        Vec3d eyes = new Vec3d(player.posX, player.posY + player.getEyeHeight(), player.posZ);
+        RayTraceResult hit = player.world.rayTraceBlocks(eyes, eyes.add(player.getLookVec().scale(5)));
+
+        if (hit == null || hit.typeOfHit != RayTraceResult.Type.BLOCK
+                || !isBlock(player.world, hit.getBlockPos(), kind)) {
+            throw new CommandException("hbmri.command.target", kind);
+        }
+        return hit.getBlockPos();
+    }
+
+    private static boolean isBlock(World world, BlockPos pos, String kind) {
+        return world.isBlockLoaded(pos) && ("hbmri:" + kind).equals(
+                world.getBlockState(pos).getBlock().getRegistryName().toString());
+    }
+
+    private static String scan(World world, BlockPos center) {
+        StringBuilder text = new StringBuilder("Dimension ").append(world.provider.getDimension());
+        for (BlockPos pos : BlockPos.getAllInBox(center.add(-2, -1, -2), center.add(2, 1, 2))) {
+            if (!world.isBlockLoaded(pos) || world.isAirBlock(pos)) continue;
+            text.append('\n').append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ());
+            text.append(' ').append(world.getBlockState(pos).getBlock().getRegistryName());
+            TileEntity tile = world.getTileEntity(pos);
+            if (tile instanceof Machine) {
+                String kind = world.getBlockState(pos).getBlock().getRegistryName().getPath();
+                text.append(" [").append(((Machine) tile).status(kind)).append(']');
+            }
+        }
+        return text.toString();
+    }
+
+    private void ask(MinecraftServer server, EntityPlayerMP player, String question, BlockPos terminal, boolean design)
+            throws CommandException {
+        UUID id = player.getUniqueID();
+        if (!pending.add(id)) throw new CommandException("hbmri.ai.busy");
+        Dialogue data = Dialogue.get(server.getWorld(0));
+        if (design) proposed.remove(id);
+        String history = design ? "" : data.history(id.toString());
+        String observations = scan(player.world, terminal);
+        int dimension = player.dimension;
+        try {
+            requests.execute(() -> {
+                String answer = null;
+                ITextComponent reply;
+                try {
+                    answer = Aria.request(question, history, observations, design);
+                    reply = new TextComponentString(Aria.name() + " | " + answer);
+                } catch (Aria.Unavailable ex) {
+                    reply = new TextComponentTranslation(ex.getMessage(), ex.arguments);
+                } catch (Exception ex) {
+                    reply = new TextComponentTranslation("hbmri.ai.error");
+                }
+                String savedAnswer = answer;
+                ITextComponent response = reply;
+                server.addScheduledTask(() -> {
+                    pending.remove(id);
+                    EntityPlayerMP current = server.getPlayerList().getPlayerByUUID(id);
+                    if (savedAnswer != null && design) {
+                        if (current == null) return;
+                        try {
+                            Blueprint plan = Blueprint.parse(savedAnswer, terminal, dimension);
+                            proposed.put(id, plan);
+                            current.sendMessage(new TextComponentString(plan.preview()));
+                            current.sendMessage(new TextComponentTranslation("hbmri.plan.preview"));
+                        } catch (RuntimeException ex) {
+                            current.sendMessage(new TextComponentTranslation("hbmri.plan.invalid"));
+                        }
+                        return;
+                    }
+                    if (savedAnswer != null) data.append(id.toString(), question, savedAnswer);
+                    if (current != null) current.sendMessage(response);
+                });
+            });
+        } catch (RejectedExecutionException ex) {
+            pending.remove(id);
+            throw new CommandException("hbmri.ai.busy");
+        }
+        player.sendMessage(new TextComponentTranslation("hbmri.ai.processing"));
+    }
+
+    @Override public void close() {
+        requests.shutdownNow();
+    }
+}

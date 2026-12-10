@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "manual=false,open=false": {
+      "model": "hbmri:blast_gate"
+    },
+    "manual=false,open=true": {
+      "model": "hbmri:blast_gate_open"
+    },
+    "manual=true,open=false": {
+      "model": "hbmri:blast_gate"
+    },
+    "manual=true,open=true": {
+      "model": "hbmri:blast_gate_open"
+    }
+  }
+}

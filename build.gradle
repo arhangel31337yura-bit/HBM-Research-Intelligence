@@ -1,0 +1,34 @@
+buildscript {
+    repositories {
+        maven { url = 'https://maven.minecraftforge.net/' }
+        mavenCentral()
+    }
+    dependencies { classpath 'net.minecraftforge.gradle:ForgeGradle:3.0.197' }
+}
+apply plugin: 'net.minecraftforge.gradle'
+
+version = '0.2.0-alpha'
+group = 'ri'
+archivesBaseName = 'HBM-Research-Intelligence'
+sourceCompatibility = targetCompatibility = '1.8'
+
+minecraft {
+    mappings channel: 'stable', version: '39-1.12'
+    runs {
+        client { workingDirectory project.file('run') }
+        server { workingDirectory project.file('run-server') }
+    }
+}
+dependencies { minecraft 'net.minecraftforge:forge:1.12.2-14.23.5.2860' }
+jar.finalizedBy('reobfJar')
+
+repositories {
+    maven { url = 'https://api.modrinth.com/maven' }
+}
+dependencies {
+    if (project.hasProperty('ntmJar')) {
+        compileOnly files(project.property('ntmJar'))
+    } else {
+        compileOnly('maven.modrinth:ntm-ce:2.6.1.0') { transitive = false }
+    }
+}
