@@ -7,7 +7,7 @@ buildscript {
 }
 apply plugin: 'net.minecraftforge.gradle'
 
-version = '0.2.0-horizon-dev.1'
+version = '0.3.0-api-dev.1'
 group = 'ri'
 archivesBaseName = 'HBM-Research-Intelligence'
 sourceCompatibility = targetCompatibility = '1.8'
@@ -31,4 +31,9 @@ dependencies {
     } else {
         compileOnly('maven.modrinth:ntm-ce:2.6.1.0') { transitive = false }
     }
+}
+
+task apiSmoke(type: JavaExec, dependsOn: testClasses) {
+    classpath = sourceSets.test.runtimeClasspath
+    main = 'ri.ApiServiceCheck'
 }

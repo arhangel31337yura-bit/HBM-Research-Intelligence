@@ -1,6 +1,6 @@
 package ri;
 import net.minecraft.block.Block; import net.minecraft.tileentity.TileEntity; import net.minecraft.util.text.TextComponentTranslation; import net.minecraftforge.fml.common.registry.GameRegistry; import net.minecraft.block.material.Material; import net.minecraft.block.state.IBlockState; import net.minecraft.creativetab.CreativeTabs; import net.minecraft.item.*; import net.minecraft.util.*; import net.minecraft.util.math.BlockPos; import net.minecraft.world.World; import net.minecraft.entity.player.EntityPlayer; import net.minecraft.util.text.TextComponentString; import net.minecraftforge.fml.common.Mod; import net.minecraftforge.fml.common.eventhandler.SubscribeEvent; import net.minecraftforge.event.RegistryEvent; import net.minecraftforge.client.event.ModelRegistryEvent; import net.minecraftforge.client.model.ModelLoader; import net.minecraft.client.renderer.block.model.ModelResourceLocation; import net.minecraftforge.fml.relauncher.Side; import net.minecraftforge.fml.common.event.*; import net.minecraftforge.fml.common.gameevent.TickEvent; import net.minecraftforge.common.MinecraftForge; import java.util.*;
-@Mod(modid="hbmri", name="HBM: Research & Intelligence", version="0.2.0-horizon-dev.1", dependencies="after:hbm;after:leafia")
+@Mod(modid="hbmri", name="HBM: Research & Intelligence", version="0.3.0-api-dev.1", dependencies="after:hbm;after:leafia")
 public class Research {
  static final List<Block> BLOCKS=new ArrayList<>();
  static final CreativeTabs TAB=new CreativeTabs("hbmri") { public ItemStack createIcon(){return new ItemStack(BLOCKS.get(0));} };
@@ -19,14 +19,23 @@ public class Research {
  "radiation_sign","chemical_sign","biohazard_sign",
  "data_cable","patch_panel","network_controller","network_relay",
  "airtight_gate","blast_gate","access_reader","security_lamp"};
- @Mod.EventHandler public void preInit(FMLPreInitializationEvent e){GameRegistry.registerTileEntity(Machine.class, new ResourceLocation("hbmri", "machine"));
+ private java.nio.file.Path apiConfig;
+ private static ApiAdmin apiAdmin;
+ static ApiAdmin apiAdmin() { return apiAdmin; }
+
+ @Mod.EventHandler public void preInit(FMLPreInitializationEvent e){
+     apiConfig = e.getModConfigurationDirectory().toPath().resolve("hbmri").resolve("api");
+     ApiPackets.register();
+     GameRegistry.registerTileEntity(Machine.class, new ResourceLocation("hbmri", "machine"));
      if (net.minecraftforge.fml.common.Loader.isModLoaded("hbm")) {
          GameRegistry.registerTileEntity(HbmMachine.class, new ResourceLocation("hbmri", "powered_machine"));
      }}
  private TerminalCommand terminal;
  private InstituteCommand instituteCommand;
  @Mod.EventHandler public void server(FMLServerStartingEvent event) {
-     terminal = new TerminalCommand();
+     ApiService api = new ApiService(apiConfig);
+     apiAdmin = new ApiAdmin(event.getServer(), api);
+     terminal = new TerminalCommand(api, apiAdmin);
      event.registerServerCommand(terminal);
      instituteCommand = new InstituteCommand(event.getServer());
      event.registerServerCommand(instituteCommand);
@@ -34,6 +43,10 @@ public class Research {
  }
  @Mod.EventHandler public void stop(FMLServerStoppingEvent event) {
      if (terminal != null) terminal.close();
+     if (apiAdmin != null) {
+         apiAdmin.close();
+         apiAdmin = null;
+     }
      if (instituteCommand != null) MinecraftForge.EVENT_BUS.unregister(instituteCommand);
  }
  @Mod.EventBusSubscriber(modid="hbmri") public static class Registry {

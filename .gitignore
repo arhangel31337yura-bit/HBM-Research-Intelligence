@@ -3,3 +3,5 @@ build/
 run/
 run-server/
 config/aria.env
+
+/config/hbmri/api/

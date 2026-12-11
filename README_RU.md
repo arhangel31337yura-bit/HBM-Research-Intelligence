@@ -57,3 +57,7 @@
 [Настройки dev.1](docs/CONFIGURATION_RU.md) · [Реестр аварийных протоколов](docs/PROTOCOL_REGISTER_RU.md) · [Проверки dev.1](TESTING_HORIZON.md)
 
 Файл HBM-Research-Intelligence-0.2.0-horizon-dev.1.jar устанавливается вместо предыдущего JAR R&I. Установка двух версий мода в один профиль приведёт к конфликту идентификатора hbmri.
+
+## 0.3.0-api-dev.1 · настройки нейросетей
+
+Подключение настраивается непосредственно в Minecraft через /ri api setup или **Управление нейросетями** в меню паузы. [Команды, провайдеры, права и файлы](docs/API_CONTROL_RU.md) · [Результаты испытаний](TESTING_API.md)

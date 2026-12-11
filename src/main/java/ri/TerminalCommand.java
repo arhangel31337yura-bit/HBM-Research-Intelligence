@@ -17,6 +17,8 @@ import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.world.World;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -28,6 +30,25 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 public final class TerminalCommand extends CommandBase implements AutoCloseable {
+    private final ApiService api;
+    private final ApiAdmin apiAdmin;
+
+    TerminalCommand(ApiService api, ApiAdmin apiAdmin) {
+        this.api = api;
+        this.apiAdmin = apiAdmin;
+    }
+
+    @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, BlockPos pos) {
+        if (args.length == 0) return Collections.emptyList();
+        if (args.length == 1) {
+            return getListOfStringsMatchingLastWord(args, "calc", "history", "ask", "design", "confirm", "undo", "forget", "api");
+        }
+        if (!"api".equals(args[0]) || !apiAdmin.authorized(sender)) return Collections.emptyList();
+        if (args.length == 2) return getListOfStringsMatchingLastWord(args, ApiAdmin.ACTIONS);
+        if (args.length == 3 && "provider".equals(args[1])) return getListOfStringsMatchingLastWord(args, ApiAdmin.providers());
+        if (args.length == 3 && "model".equals(args[1])) return getListOfStringsMatchingLastWord(args, apiAdmin.modelsForCompletion());
+        return Collections.emptyList();
+    }
     private final Map<UUID, Blueprint> proposed = new HashMap<>();
     private final Map<UUID, Blueprint> applied = new HashMap<>();
     private final Set<UUID> pending = new HashSet<>();
@@ -45,6 +66,10 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
     @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args)
             throws CommandException {
         if (args.length == 0) throw new WrongUsageException(getUsage(sender));
+        if ("api".equals(args[0])) {
+            apiAdmin.execute(sender, Arrays.copyOfRange(args, 1, args.length));
+            return;
+        }
         EntityPlayerMP player = getCommandSenderAsPlayer(sender);
         String input = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
         Institute institute = Institute.get(server);
@@ -179,9 +204,9 @@ public final class TerminalCommand extends CommandBase implements AutoCloseable 
                 String answer = null;
                 ITextComponent reply;
                 try {
-                    answer = Aria.request(question, history, observations, design);
+                    answer = Aria.request(api, question, history, observations, design);
                     reply = new TextComponentString(Aria.name() + " | " + answer);
-                } catch (Aria.Unavailable ex) {
+                } catch (ApiService.Failure ex) {
                     reply = new TextComponentTranslation(ex.getMessage(), ex.arguments);
                 } catch (Exception ex) {
                     reply = new TextComponentTranslation("hbmri.ai.error");
